@@ -2,7 +2,7 @@ import os
 from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from typing import List
+from typing import List, Optional
 from app.search import search_fts, search_vector, hybrid_search
 from app.schemas import SearchResponse
 from app.models import Dataset
@@ -36,16 +36,16 @@ def get_dataset(ds_id: str):
 def search(q: str = Query(..., min_length=1),
            k: int = 20,
            mode: str = Query("hybrid", enum=["fts","vector","hybrid"]),
-           alpha: float = 0.5):
+           alpha: float = 0.5,
+           source: Optional[str] = Query(None, description="Filter by source, e.g. 'hf', 'kaggle', 'openml'")):
     if mode == "fts":
-        fts = search_fts(q, k)
+        fts = search_fts(q, k, source)
         return SearchResponse(query=q, combined_topk=fts, fts_topk=fts, vector_topk=[])
     elif mode == "vector":
-        vec = search_vector(q, k)
+        vec = search_vector(q, k, source)
         return SearchResponse(query=q, combined_topk=vec, fts_topk=[], vector_topk=vec)
     else:
-        combined = hybrid_search(q, k, k, alpha)
-        # 可选：同时返回单路结果（便于调参/观察）
-        fts = search_fts(q, k)
-        vec = search_vector(q, k)
+        combined = hybrid_search(q, k, k, alpha, source)
+        fts = search_fts(q, k, source)
+        vec = search_vector(q, k, source)
         return SearchResponse(query=q, combined_topk=combined, fts_topk=fts, vector_topk=vec)
