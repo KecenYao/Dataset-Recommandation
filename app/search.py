@@ -23,33 +23,39 @@ def embed(text: str) -> List[float]:
     assert len(v) == EMBED_DIM, f"Embedding dim mismatch: {len(v)} != {EMBED_DIM}"
     return v
 
-def search_fts(query: str, k: int = 20) -> List[Dataset]:
-    sql = """
+def search_fts(query: str, k: int = 20, source: str = None) -> List[Dataset]:
+    source_filter = "AND source = %s" if source else ""
+    sql = f"""
     SELECT id, source, title, description, tags, languages, license,
            homepage_url, download_urls, size_bytes,
            ts_rank(tsv, plainto_tsquery('english', %s)) AS score
     FROM datasets
     WHERE tsv @@ plainto_tsquery('english', %s)
+    {source_filter}
     ORDER BY score DESC
     LIMIT %s;
     """
+    params = (query, query, source, k) if source else (query, query, k)
     with get_conn() as conn:
-        rows = conn.execute(sql, (query, query, k)).fetchall()
+        rows = conn.execute(sql, params).fetchall()
     return [Dataset(**{**r, "score": float(r["score"])}) for r in rows]
 
-def search_vector(query: str, k: int = 20) -> List[Dataset]:
+def search_vector(query: str, k: int = 20, source: str = None) -> List[Dataset]:
     v = embed(query)
-    sql = """
+    source_filter = "AND source = %s" if source else ""
+    sql = f"""
     SELECT id, source, title, description, tags, languages, license,
            homepage_url, download_urls, size_bytes,
            1 - (embedding <=> %s::vector) AS score
     FROM datasets
     WHERE embedding IS NOT NULL
+    {source_filter}
     ORDER BY embedding <=> %s::vector
     LIMIT %s;
     """
+    params = (v, source, v, k) if source else (v, v, k)
     with get_conn() as conn:
-        rows = conn.execute(sql, (v, v, k)).fetchall()
+        rows = conn.execute(sql, params).fetchall()
     return [Dataset(**{**r, "score": float(r["score"])}) for r in rows]
 
 def _min_max(scores: List[float]) -> List[float]:
@@ -60,12 +66,12 @@ def _min_max(scores: List[float]) -> List[float]:
         return [0.5 for _ in scores]
     return [(s - mn) / (mx - mn) for s in scores]
 
-def hybrid_search(query: str, k_fts: int = 20, k_vec: int = 20, alpha: float = 0.5) -> List[Dataset]:
+def hybrid_search(query: str, k_fts: int = 20, k_vec: int = 20, alpha: float = 0.5, source: str = None) -> List[Dataset]:
     """
     简单融合：归一化后 alpha*fts + (1-alpha)*vector
     """
-    fts = search_fts(query, k_fts)
-    vec = search_vector(query, k_vec)
+    fts = search_fts(query, k_fts, source)
+    vec = search_vector(query, k_vec, source)
     # 合并去重
     by_id = {}
     for rank, d in enumerate(fts):
